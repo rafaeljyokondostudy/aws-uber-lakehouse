@@ -164,9 +164,9 @@ def validate_bronze_table(spark):
 
     (bronze_df.groupBy("_source_file").count().show(truncate=False))
 
-    print("\nRecords with malformed CSV content:")
+    malformed_count = bronze_df.filter("_corrupt_record IS NOT NULL").count()
 
-    (bronze_df.filter("_corrupt_record IS NOT NULL").count())
+    print(f"Malformed CSV records: {malformed_count}")
 
 
 # ============================================================
