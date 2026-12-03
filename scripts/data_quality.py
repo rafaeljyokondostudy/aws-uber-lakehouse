@@ -228,6 +228,18 @@ def process_data_quality(spark, run_id):
     bronze = add_fingerprints(bronze)
 
     # --------------------------------------------------------
+    # Duplicate analysis across ALL Bronze records
+    # --------------------------------------------------------
+
+    exact_window_all = Window.partitionBy("record_hash")
+
+    pattern_window_all = Window.partitionBy("ride_pattern_hash")
+
+    bronze = bronze.withColumn(
+        "_exact_duplicate_count", F.count("*").over(exact_window_all)
+    ).withColumn("_potential_duplicate_count", F.count("*").over(pattern_window_all))
+
+    # --------------------------------------------------------
     # Validate records
     # --------------------------------------------------------
 
@@ -259,43 +271,35 @@ def process_data_quality(spark, run_id):
     # DUPLICATE ANALYSIS
     # ========================================================
 
-    print("\nAnalyzing duplicates...")
-
-    exact_window = Window.partitionBy("record_hash")
-
-    pattern_window = Window.partitionBy("ride_pattern_hash")
-
-    valid_records = valid_records.withColumn(
-        "_exact_duplicate_count", F.count("*").over(exact_window)
-    ).withColumn("_potential_duplicate_count", F.count("*").over(pattern_window))
+    print("\nAnalyzing duplicates across all Bronze records...")
 
     # --------------------------------------------------------
-    # Exact duplicate metrics
+    # Exact duplicates
     # --------------------------------------------------------
 
     exact_duplicate_groups = (
-        valid_records.filter(F.col("_exact_duplicate_count") > 1)
+        bronze.filter(F.col("_exact_duplicate_count") > 1)
         .select("record_hash")
         .distinct()
         .count()
     )
 
     exact_duplicate_excess = (
-        valid_count - valid_records.select("record_hash").distinct().count()
+        bronze.count() - bronze.select("record_hash").distinct().count()
     )
 
     # --------------------------------------------------------
-    # Potential duplicate metrics
+    # Potential duplicates
     # --------------------------------------------------------
 
     potential_duplicate_groups = (
-        valid_records.filter(F.col("_potential_duplicate_count") > 1)
+        bronze.filter(F.col("_potential_duplicate_count") > 1)
         .select("ride_pattern_hash")
         .distinct()
         .count()
     )
 
-    potential_duplicate_records = valid_records.filter(
+    potential_duplicate_records = bronze.filter(
         F.col("_potential_duplicate_count") > 1
     ).count()
 
@@ -304,9 +308,9 @@ def process_data_quality(spark, run_id):
     print(f"Exact duplicate groups: {exact_duplicate_groups}")
     print(f"Exact duplicate excess records: {exact_duplicate_excess}")
 
-    print(f"Potential duplicate groups: " f"{potential_duplicate_groups}")
+    print(f"Potential duplicate groups: {potential_duplicate_groups}")
 
-    print(f"Potential duplicate records: " f"{potential_duplicate_records}")
+    print(f"Potential duplicate records: {potential_duplicate_records}")
 
     # ========================================================
     # SILVER
