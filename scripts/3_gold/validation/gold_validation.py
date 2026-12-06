@@ -10,11 +10,22 @@ from pyspark.sql import functions as F
 # ============================================================
 
 DATABASE = "uber_database"
-CATALOG = "uber_catalog"
+CATALOG = "AWSDataCatalog"
 
 WAREHOUSE_PATH = "s3://uber-lakehouse-processed/warehouse/"
 
 VALIDATION_OUTPUT_PATH = "s3://uber-lakehouse-processed/validation/gold/"
+
+EXPECTED_TABLES = [
+    "gold_fact_uber_rides",
+    "gold_dim_date",
+    "gold_dim_driver",
+    "gold_dim_location",
+    "gold_dim_weather",
+    "gold_dim_traffic",
+    "gold_dim_payment",
+    "gold_dim_route",
+]
 
 
 # ============================================================
@@ -68,6 +79,45 @@ def print_validation_result(result):
         print(json.dumps(result["details"], indent=4, default=str))
 
 
+def validate_table_existence(spark):
+
+    namespace = f"{CATALOG}.{DATABASE}"
+
+    existing_tables = {
+        row.tableName for row in spark.sql(f"SHOW TABLES IN {namespace}").collect()
+    }
+
+    missing_tables = [
+        table for table in EXPECTED_TABLES if table not in existing_tables
+    ]
+
+    if missing_tables:
+
+        return create_validation_result(
+            check_name="table_existence",
+            status="FAIL",
+            message="Some expected Gold tables are missing.",
+            details={
+                "catalog": CATALOG,
+                "database": DATABASE,
+                "expected_tables": EXPECTED_TABLES,
+                "missing_tables": missing_tables,
+            },
+        )
+
+    return create_validation_result(
+        check_name="table_existence",
+        status="PASS",
+        message="All expected Gold tables exist.",
+        details={
+            "catalog": CATALOG,
+            "database": DATABASE,
+            "total_expected_tables": len(EXPECTED_TABLES),
+            "existing_tables": EXPECTED_TABLES,
+        },
+    )
+
+
 # ============================================================
 # MAIN
 # ============================================================
@@ -87,7 +137,13 @@ def main():
     print(f"Database: {DATABASE}")
     print(f"Catalog: {CATALOG}")
 
-    # Validation functions will be added here.
+    results = []
+
+    table_result = validate_table_existence(spark)
+
+    results.append(table_result)
+
+    print_validation_result(table_result)
 
     spark.stop()
 
