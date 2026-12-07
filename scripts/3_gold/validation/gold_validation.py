@@ -135,6 +135,31 @@ DIMENSION_CONFIG = {
     "gold_dim_route": {"key_column": "route_key", "business_column": "route_name"},
 }
 
+FOREIGN_KEY_CONFIG = {
+    "date_key": {"dimension_table": "gold_dim_date", "dimension_key": "date_key"},
+    "driver_key": {"dimension_table": "gold_dim_driver", "dimension_key": "driver_key"},
+    "start_location_key": {
+        "dimension_table": "gold_dim_location",
+        "dimension_key": "location_key",
+    },
+    "end_location_key": {
+        "dimension_table": "gold_dim_location",
+        "dimension_key": "location_key",
+    },
+    "weather_key": {
+        "dimension_table": "gold_dim_weather",
+        "dimension_key": "weather_key",
+    },
+    "traffic_key": {
+        "dimension_table": "gold_dim_traffic",
+        "dimension_key": "traffic_key",
+    },
+    "payment_key": {
+        "dimension_table": "gold_dim_payment",
+        "dimension_key": "payment_key",
+    },
+    "route_key": {"dimension_table": "gold_dim_route", "dimension_key": "route_key"},
+}
 
 # ============================================================
 # SPARK SESSION
@@ -405,6 +430,79 @@ def validate_dimension_keys(spark):
     return results
 
 
+def validate_referential_integrity(spark):
+
+    results = []
+
+    fact_table = f"{CATALOG}.{DATABASE}.gold_fact_uber_rides"
+
+    fact_df = spark.table(fact_table)
+
+    for fact_fk, config in FOREIGN_KEY_CONFIG.items():
+
+        dimension_table = config["dimension_table"]
+        dimension_key = config["dimension_key"]
+
+        dimension_full_name = f"{CATALOG}.{DATABASE}.{dimension_table}"
+
+        dimension_df = (
+            spark.table(dimension_full_name).select(F.col(dimension_key)).distinct()
+        )
+
+        # ----------------------------------------------------
+        # 1. Count null foreign keys
+        # ----------------------------------------------------
+
+        null_fk_count = fact_df.filter(F.col(fact_fk).isNull()).count()
+
+        # ----------------------------------------------------
+        # 2. Find orphan records
+        # ----------------------------------------------------
+
+        fact_alias = fact_df.alias("fact")
+        dimension_alias = dimension_df.alias("dimension")
+
+        orphan_records = (
+            fact_alias.join(
+                dimension_alias,
+                F.col(f"fact.{fact_fk}") == F.col(f"dimension.{dimension_key}"),
+                "left_anti",
+            )
+            .filter(F.col(f"fact.{fact_fk}").isNotNull())
+            .count()
+        )
+
+        # ----------------------------------------------------
+        # 3. Determine validation status
+        # ----------------------------------------------------
+
+        is_valid = null_fk_count == 0 and orphan_records == 0
+
+        result = create_validation_result(
+            check_name=f"referential_integrity_{fact_fk}",
+            status="PASS" if is_valid else "FAIL",
+            message=(
+                "Foreign key references are valid."
+                if is_valid
+                else "Foreign key validation failed."
+            ),
+            details={
+                "fact_table": fact_table,
+                "fact_foreign_key": fact_fk,
+                "dimension_table": dimension_full_name,
+                "dimension_key": dimension_key,
+                "null_foreign_keys": null_fk_count,
+                "orphan_records": orphan_records,
+            },
+        )
+
+        results.append(result)
+
+        print_validation_result(result)
+
+    return results
+
+
 # ============================================================
 # MAIN
 # ============================================================
@@ -442,6 +540,11 @@ def main():
     dimension_results = validate_dimension_keys(spark)
 
     results.extend(dimension_results)
+
+    # Referential integrity validation
+    referential_results = validate_referential_integrity(spark)
+
+    results.extend(referential_results)
 
     spark.stop()
 
