@@ -503,6 +503,68 @@ def validate_referential_integrity(spark):
     return results
 
 
+def validate_fact_grain(spark):
+    fact_table = f"{CATALOG}.{DATABASE}.gold_fact_uber_rides"
+    silver_table = f"{CATALOG}.{DATABASE}.silver_uber_rides"
+
+    fact_df = spark.table(fact_table)
+    silver_df = spark.table(silver_table)
+
+    # Basic fact table checks
+    total_records = fact_df.count()
+
+    null_hashes = fact_df.filter(F.col("record_hash").isNull()).count()
+
+    duplicate_hashes = (
+        fact_df.groupBy("record_hash").count().filter(F.col("count") > 1).count()
+    )
+
+    # Compare the record hashes between Silver and Gold.
+    fact_hashes = fact_df.select("record_hash").distinct()
+
+    silver_hashes = silver_df.select("record_hash").distinct()
+
+    missing_from_gold = silver_hashes.join(
+        fact_hashes, on="record_hash", how="left_anti"
+    ).count()
+
+    unexpected_in_gold = fact_hashes.join(
+        silver_hashes, on="record_hash", how="left_anti"
+    ).count()
+
+    is_valid = (
+        null_hashes == 0
+        and duplicate_hashes == 0
+        and missing_from_gold == 0
+        and unexpected_in_gold == 0
+        and total_records == silver_df.count()
+    )
+
+    result = create_validation_result(
+        check_name="fact_grain_validation",
+        status="PASS" if is_valid else "FAIL",
+        message=(
+            "Fact grain validation passed."
+            if is_valid
+            else "Fact grain validation failed."
+        ),
+        details={
+            "fact_table": fact_table,
+            "silver_table": silver_table,
+            "total_fact_records": total_records,
+            "total_silver_records": silver_df.count(),
+            "null_record_hashes": null_hashes,
+            "duplicate_record_hash_groups": duplicate_hashes,
+            "records_missing_from_gold": missing_from_gold,
+            "unexpected_records_in_gold": unexpected_in_gold,
+        },
+    )
+
+    print_validation_result(result)
+
+    return [result]
+
+
 # ============================================================
 # MAIN
 # ============================================================
@@ -526,25 +588,25 @@ def main():
 
     # Table existence validation
     table_result = validate_table_existence(spark)
+    print_validation_result(table_result)
 
     results.append(table_result)
 
-    print_validation_result(table_result)
-
     # Schema validation
     schema_results = validate_schemas(spark)
-
     results.extend(schema_results)
 
     # Dimension key validation
     dimension_results = validate_dimension_keys(spark)
-
     results.extend(dimension_results)
 
     # Referential integrity validation
     referential_results = validate_referential_integrity(spark)
-
     results.extend(referential_results)
+
+    # Fact grain validation
+    fact_grain_results = validate_fact_grain(spark)
+    results.extend(fact_grain_results)
 
     spark.stop()
 
