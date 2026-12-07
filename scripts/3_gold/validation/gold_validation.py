@@ -113,6 +113,29 @@ EXPECTED_SCHEMAS = {
     ),
 }
 
+DIMENSION_CONFIG = {
+    "gold_dim_date": {"key_column": "date_key", "business_column": "full_date"},
+    "gold_dim_driver": {"key_column": "driver_key", "business_column": "driver_number"},
+    "gold_dim_location": {
+        "key_column": "location_key",
+        "business_column": "location_name",
+    },
+    "gold_dim_weather": {
+        "key_column": "weather_key",
+        "business_column": "weather_condition",
+    },
+    "gold_dim_traffic": {
+        "key_column": "traffic_key",
+        "business_column": "traffic_condition",
+    },
+    "gold_dim_payment": {
+        "key_column": "payment_key",
+        "business_column": "payment_method",
+    },
+    "gold_dim_route": {"key_column": "route_key", "business_column": "route_name"},
+}
+
+
 # ============================================================
 # SPARK SESSION
 # ============================================================
@@ -289,6 +312,99 @@ def validate_schemas(spark):
     return results
 
 
+def validate_dimension_keys(spark):
+
+    results = []
+
+    for table_name, config in DIMENSION_CONFIG.items():
+
+        full_table_name = f"{CATALOG}.{DATABASE}.{table_name}"
+
+        key_column = config["key_column"]
+        business_column = config["business_column"]
+
+        df = spark.table(full_table_name)
+
+        # ----------------------------------------------------
+        # 1. Count total records
+        # ----------------------------------------------------
+
+        total_records = df.count()
+
+        # ----------------------------------------------------
+        # 2. Check null keys
+        # ----------------------------------------------------
+
+        null_keys = df.filter(F.col(key_column).isNull()).count()
+
+        # ----------------------------------------------------
+        # 3. Check non-positive keys
+        # ----------------------------------------------------
+
+        non_positive_keys = df.filter(F.col(key_column) <= 0).count()
+
+        # ----------------------------------------------------
+        # 4. Check duplicate surrogate keys
+        # ----------------------------------------------------
+
+        duplicate_keys = (
+            df.groupBy(key_column).count().filter(F.col("count") > 1).count()
+        )
+
+        # ----------------------------------------------------
+        # 5. Check null business values
+        # ----------------------------------------------------
+
+        null_business_values = df.filter(F.col(business_column).isNull()).count()
+
+        # ----------------------------------------------------
+        # 6. Check duplicate business values
+        # ----------------------------------------------------
+
+        duplicate_business_values = (
+            df.groupBy(business_column).count().filter(F.col("count") > 1).count()
+        )
+
+        # ----------------------------------------------------
+        # 7. Determine validation status
+        # ----------------------------------------------------
+
+        is_valid = (
+            null_keys == 0
+            and non_positive_keys == 0
+            and duplicate_keys == 0
+            and null_business_values == 0
+            and duplicate_business_values == 0
+        )
+
+        result = create_validation_result(
+            check_name=f"dimension_key_validation_{table_name}",
+            status="PASS" if is_valid else "FAIL",
+            message=(
+                "Dimension key validation passed."
+                if is_valid
+                else "Dimension key validation failed."
+            ),
+            details={
+                "table": full_table_name,
+                "total_records": total_records,
+                "key_column": key_column,
+                "null_keys": null_keys,
+                "non_positive_keys": non_positive_keys,
+                "duplicate_keys": duplicate_keys,
+                "business_column": business_column,
+                "null_business_values": null_business_values,
+                "duplicate_business_values": duplicate_business_values,
+            },
+        )
+
+        results.append(result)
+
+        print_validation_result(result)
+
+    return results
+
+
 # ============================================================
 # MAIN
 # ============================================================
@@ -321,6 +437,11 @@ def main():
     schema_results = validate_schemas(spark)
 
     results.extend(schema_results)
+
+    # Dimension key validation
+    dimension_results = validate_dimension_keys(spark)
+
+    results.extend(dimension_results)
 
     spark.stop()
 
