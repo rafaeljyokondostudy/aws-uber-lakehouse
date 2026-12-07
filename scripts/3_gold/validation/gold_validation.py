@@ -565,6 +565,101 @@ def validate_fact_grain(spark):
     return [result]
 
 
+def validate_fact_measures(spark):
+    fact_table = f"{CATALOG}.{DATABASE}.gold_fact_uber_rides"
+    silver_table = f"{CATALOG}.{DATABASE}.silver_uber_rides"
+
+    fact_df = spark.table(fact_table).alias("fact")
+    silver_df = spark.table(silver_table).alias("silver")
+
+    measures = {
+        "distance_travelled": "double",
+        "speed": "double",
+        "duration": "integer",
+        "fare_amount": "double",
+        "driver_rating": "double",
+        "passenger_count": "integer",
+    }
+
+    tolerance = 1e-9
+
+    joined_df = silver_df.join(
+        fact_df, F.col("silver.record_hash") == F.col("fact.record_hash"), "inner"
+    )
+
+    mismatch_counts = {}
+
+    for column_name, data_type in measures.items():
+
+        silver_value = F.col(f"silver.{column_name}")
+        fact_value = F.col(f"fact.{column_name}")
+
+        if data_type == "double":
+            mismatch_condition = (silver_value.isNull() != fact_value.isNull()) | (
+                silver_value.isNotNull()
+                & fact_value.isNotNull()
+                & (F.abs(silver_value - fact_value) > tolerance)
+            )
+
+        else:
+            mismatch_condition = ~silver_value.eqNullSafe(fact_value)
+
+        mismatch_count = joined_df.filter(mismatch_condition).count()
+
+        mismatch_counts[column_name] = mismatch_count
+
+    total_mismatched_records = joined_df.filter(
+        F.expr(
+            " OR ".join(
+                [
+                    (
+                        (f"NOT (silver.{column_name} <=> " f"fact.{column_name})")
+                        if data_type == "integer"
+                        else (
+                            f"(silver.{column_name} IS NULL AND "
+                            f"fact.{column_name} IS NOT NULL) OR "
+                            f"(silver.{column_name} IS NOT NULL AND "
+                            f"fact.{column_name} IS NULL) OR "
+                            f"(silver.{column_name} IS NOT NULL AND "
+                            f"fact.{column_name} IS NOT NULL AND "
+                            f"ABS(silver.{column_name} - "
+                            f"fact.{column_name}) > {tolerance})"
+                        )
+                    )
+                    for column_name, data_type in measures.items()
+                ]
+            )
+        )
+    ).count()
+
+    is_valid = (
+        all(count == 0 for count in mismatch_counts.values())
+        and total_mismatched_records == 0
+    )
+
+    result = create_validation_result(
+        check_name="fact_measure_validation",
+        status="PASS" if is_valid else "FAIL",
+        message=(
+            "Fact measures match Silver."
+            if is_valid
+            else "Fact measure validation failed."
+        ),
+        details={
+            "fact_table": fact_table,
+            "silver_table": silver_table,
+            "comparison_method": "record_hash",
+            "floating_point_tolerance": tolerance,
+            "measure_mismatches": mismatch_counts,
+            "total_mismatched_records": total_mismatched_records,
+        },
+    )
+
+    print_validation_result(result)
+
+    return [result]
+
+
 # ============================================================
 # MAIN
 # ============================================================
@@ -607,6 +702,10 @@ def main():
     # Fact grain validation
     fact_grain_results = validate_fact_grain(spark)
     results.extend(fact_grain_results)
+
+    # Fact measures validation
+    measure_results = validate_fact_measures(spark)
+    results.extend(measure_results)
 
     spark.stop()
 
