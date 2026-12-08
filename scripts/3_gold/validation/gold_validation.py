@@ -660,6 +660,63 @@ def validate_fact_measures(spark):
     return [result]
 
 
+def validate_fact_business_rules(spark):
+    fact_table = f"{CATALOG}.{DATABASE}.gold_fact_uber_rides"
+    fact_df = spark.table(fact_table)
+
+    checks = {
+        "invalid_distance_travelled": F.col("distance_travelled") <= 0,
+        "invalid_speed": F.col("speed") <= 0,
+        "invalid_duration": F.col("duration") <= 0,
+        "invalid_fare_amount": F.col("fare_amount") < 0,
+        "invalid_driver_rating": (
+            (F.col("driver_rating") < 1) | (F.col("driver_rating") > 5)
+        ),
+        "invalid_passenger_count": F.col("passenger_count") <= 0,
+    }
+
+    violations = {}
+
+    for check_name, condition in checks.items():
+        violations[check_name] = fact_df.filter(
+            condition | F.col(check_name.replace("invalid_", "")).isNull()
+        ).count()
+
+    lineage_columns = ["_source_file", "_batch_id", "_ingestion_timestamp"]
+
+    lineage_nulls = {
+        column_name: (fact_df.filter(F.col(column_name).isNull()).count())
+        for column_name in lineage_columns
+    }
+
+    total_records = fact_df.count()
+
+    total_violations = sum(violations.values())
+    total_lineage_nulls = sum(lineage_nulls.values())
+
+    is_valid = total_violations == 0 and total_lineage_nulls == 0
+
+    result = create_validation_result(
+        check_name="fact_business_rules_and_lineage",
+        status="PASS" if is_valid else "FAIL",
+        message=(
+            "Business rules and lineage validation passed."
+            if is_valid
+            else "Business rules or lineage validation failed."
+        ),
+        details={
+            "fact_table": fact_table,
+            "total_records": total_records,
+            "business_rule_violations": violations,
+            "lineage_null_values": lineage_nulls,
+        },
+    )
+
+    print_validation_result(result)
+
+    return [result]
+
+
 # ============================================================
 # MAIN
 # ============================================================
@@ -706,6 +763,10 @@ def main():
     # Fact measures validation
     measure_results = validate_fact_measures(spark)
     results.extend(measure_results)
+
+    # Fact business rules validation
+    business_results = validate_fact_business_rules(spark)
+    results.extend(business_results)
 
     spark.stop()
 
