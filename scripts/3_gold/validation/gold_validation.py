@@ -1,6 +1,7 @@
 import json
 import sys
 from datetime import datetime, timezone
+import boto3
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
@@ -717,6 +718,62 @@ def validate_fact_business_rules(spark):
     return [result]
 
 
+def write_validation_report(run_id, results):
+
+    passed_checks = sum(result["status"] == "PASS" for result in results)
+
+    failed_checks = sum(result["status"] == "FAIL" for result in results)
+
+    error_checks = sum(result["status"] == "ERROR" for result in results)
+
+    total_checks = len(results)
+
+    overall_status = "PASS" if failed_checks == 0 and error_checks == 0 else "FAIL"
+
+    report = {
+        "run_id": run_id,
+        "validation_timestamp": datetime.now(timezone.utc).isoformat(),
+        "database": DATABASE,
+        "catalog": CATALOG,
+        "overall_status": overall_status,
+        "total_checks": total_checks,
+        "passed_checks": passed_checks,
+        "failed_checks": failed_checks,
+        "error_checks": error_checks,
+        "results": results,
+    }
+
+    report_json = json.dumps(report, indent=4, default=str)
+
+    bucket = "uber-lakehouse-processed"
+
+    key = f"validation/gold/" f"run_id={run_id}/" f"gold_validation_report.json"
+
+    s3 = boto3.client("s3")
+
+    s3.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=report_json.encode("utf-8"),
+        ContentType="application/json",
+    )
+
+    print("\n" + "=" * 60)
+    print("GOLD VALIDATION SUMMARY")
+    print("=" * 60)
+
+    print(f"Overall status: {overall_status}")
+    print(f"Total checks: {total_checks}")
+    print(f"Passed: {passed_checks}")
+    print(f"Failed: {failed_checks}")
+    print(f"Errors: {error_checks}")
+
+    print("\nValidation report successfully written:")
+    print(f"s3://{bucket}/{key}")
+
+    return overall_status
+
+
 # ============================================================
 # MAIN
 # ============================================================
@@ -768,7 +825,14 @@ def main():
     business_results = validate_fact_business_rules(spark)
     results.extend(business_results)
 
+    overall_status = write_validation_report(run_id, results)
+
     spark.stop()
+
+    if overall_status != "PASS":
+        raise RuntimeError(
+            "Gold layer validation failed. " "Check the validation report in S3."
+        )
 
 
 if __name__ == "__main__":
