@@ -1,133 +1,154 @@
-# Uber Rides Lakehouse Pipeline
+# Uber Serverless Lakehouse
 
-A serverless data engineering project built with **AWS EMR Serverless, Apache Spark, Apache Iceberg, Amazon S3, and AWS Glue**.
+A serverless batch data engineering project built with **AWS EMR Serverless, Apache Spark, Apache Iceberg, Amazon S3, and AWS Glue**.
 
-The project implements a batch data lakehouse architecture using Uber rides datasets. It demonstrates data ingestion, data quality validation, duplicate detection, data transformation, and dimensional modeling.
-
-The goal is to build a reliable and maintainable analytical data pipeline following modern data engineering practices.
-
----
+The project implements a lakehouse architecture that ingests raw Uber rides data, performs data quality checks, separates valid and invalid records, builds a dimensional Gold layer, and provides analytical queries using SQL and PySpark DataFrames.
 
 ## Table of Contents
 
 - [Project Overview](#project-overview)
 - [Architecture](#architecture)
 - [Technology Stack](#technology-stack)
-- [Dataset](#dataset)
-- [Data Lakehouse Design](#data-lakehouse-design)
-  - [Bronze Layer](#1-bronze-layer)
-  - [Data Quality Layer](#2-data-quality-layer)
-  - [Silver Layer](#3-silver-layer)
-  - [Gold Layer](#4-gold-layer)
-- [Data Quality Strategy](#data-quality-strategy)
-- [Project Structure](#project-structure)
 - [AWS Infrastructure](#aws-infrastructure)
-- [Execution Workflow](#execution-workflow)
-- [Current Implementation Status](#current-implementation-status)
-- [Design Decisions](#design-decisions)
+- [Dataset](#dataset)
+- [Data Pipeline](#data-pipeline)
+- [Data Quality](#data-quality)
+- [Gold Data Model](#gold-data-model)
+- [Gold Validation](#gold-validation)
+- [Analytics](#analytics)
+- [Project Structure](#project-structure)
+- [Execution Order](#execution-order)
+- [Key Design Decisions](#key-design-decisions)
 - [Known Limitations](#known-limitations)
 - [Future Improvements](#future-improvements)
 
----
-
 ## Project Overview
 
-This project recreates and extends a serverless lakehouse batch processing architecture on AWS.
+The objective is to build a serverless lakehouse batch pipeline that transforms raw CSV data into structured, validated, and analytics-ready datasets.
 
-The pipeline processes raw Uber rides data and transforms it into structured, analytics-ready datasets.
+The pipeline follows a Medallion Architecture:
 
-The architecture follows the Medallion Architecture:
-
-- **Bronze:** Stores the original source records with ingestion metadata.
+- **Bronze:** Preserves the original source records and ingestion metadata.
 - **Silver:** Contains validated, typed, and deduplicated records.
-- **Gold:** Provides dimensional models optimized for analytical queries.
+- **Gold:** Contains a dimensional model designed for analytical workloads.
 
-Apache Iceberg is used as the table format, providing features such as ACID transactions, schema evolution, and table snapshots.
+A separate Data Quality stage evaluates the Bronze data before Silver transformation. Invalid records are quarantined, while quality metrics are recorded for traceability.
 
-AWS Glue Data Catalog manages the table metadata, while Amazon S3 stores the underlying data.
+The final Gold layer uses a star schema and supports three analytical perspectives:
 
-### Main objectives
+1. Driver Performance
+2. Route Analytics
+3. Daily Analytics
 
-- Build a serverless batch data pipeline.
-- Preserve original source data.
-- Implement data quality validation and quarantine.
-- Detect exact and potential duplicates.
-- Use Apache Iceberg for reliable table management.
-- Implement dimensional modeling using a star schema.
-- Prepare analytical datasets for reporting and business intelligence.
-
----
+Each analytical perspective is implemented using both SQL and PySpark DataFrames.
 
 ## Architecture
 
 ```text
-                   SOURCE DATA
-                       |
-                       v
-                  Amazon S3
-                   RAW LAYER
-                       |
-                       v
-              AWS EMR Serverless
-                 Apache Spark
-                       |
-                       v
-                BRONZE LAYER
-              Iceberg Table
-                       |
-                       v
-              DATA QUALITY STEP
-              /              \
-             /                \
-            v                  v
-       SILVER LAYER       QUARANTINE
-       Valid Records      Invalid Records
-            |
-            v
-       GOLD LAYER
-       Star Schema
-            |
-            v
-     Analytical Queries
-       (Athena / Spark)
+                    Amazon S3
+                  Raw CSV Files
+                        |
+                        v
+                AWS EMR Serverless
+                        |
+                        v
+                 BRONZE LAYER
+                Apache Iceberg
+                        |
+                        v
+                 DATA QUALITY
+              Profiling and Validation
+                        |
+               +--------+--------+
+               |                 |
+               v                 v
+          SILVER LAYER      QUARANTINE
+          Valid Records     Invalid Records
+               |
+               v
+             GOLD LAYER
+          Star Schema Model
+               |
+       +-------+-------+
+       |       |       |
+       v       v       v
+     Driver  Route   Daily
+   Analytics Analytics Analytics
+       |       |       |
+       +-------+-------+
+               |
+               v
+         SQL / PySpark
 ```
 
-### AWS components
+### Storage and Metadata
 
-| Component | Responsibility |
-|---|---|
-| Amazon S3 | Stores raw data, scripts, and processed data. |
-| AWS EMR Serverless | Executes Apache Spark jobs without managing clusters. |
-| Apache Spark | Performs ingestion, transformation, validation, and aggregation. |
-| Apache Iceberg | Provides transactional table management. |
-| AWS Glue Data Catalog | Stores table metadata and catalog information. |
-| Amazon Athena | Can be used for SQL-based analytical queries. |
+Amazon S3 stores:
 
----
+- Raw CSV files.
+- Iceberg warehouse data.
+- Data quality metrics.
+- Quarantined records.
+- Validation reports.
+
+AWS Glue Data Catalog stores the metadata required to discover and query the Iceberg tables.
 
 ## Technology Stack
 
 | Technology | Purpose |
 |---|---|
-| AWS S3 | Object storage |
+| Amazon S3 | Object storage |
 | AWS EMR Serverless | Serverless Spark execution |
 | Apache Spark 4.0.2 | Distributed data processing |
+| PySpark | Data transformation and analytics |
 | Apache Iceberg 1.10.1 | Lakehouse table format |
-| AWS Glue Data Catalog | Metadata management |
+| AWS Glue Data Catalog | Table metadata management |
+| SQL | Analytical queries |
 | Python | Pipeline implementation |
-| SQL | Data validation and analytical queries |
 
-**Execution environment:**
+Runtime environment:
 
 - AWS Region: `us-east-2`
 - EMR Release: `8.0`
-- Spark Runtime: `4.0.2-amzn-0`
+- Spark: `4.0.2`
+- Iceberg: `1.10.1`
+- Java: `17`
 
----
+## AWS Infrastructure
+
+### S3 Buckets
+
+| Bucket | Purpose |
+|---|---|
+| `uber-lakehouse-raw` | Raw source files |
+| `uber-lakehouse-code` | Python scripts |
+| `uber-lakehouse-processed` | Iceberg warehouse and pipeline outputs |
+
+### Glue Data Catalog
+
+Database:
+
+`uber_database`
+
+Catalog:
+
+`AWSDataCatalog`
+
+The Iceberg warehouse is stored at:
+
+`s3://uber-lakehouse-processed/warehouse/`
+
+### IAM
+
+The EMR execution role is:
+
+`UberLakehouseEMRExecutionRole`
+
+It provides the permissions required to access S3 and AWS Glue.
 
 ## Dataset
 
-The project uses three CSV files containing synthetic Uber rides data.
+The project uses three CSV files containing Uber rides data:
 
 ```text
 data-1.csv
@@ -135,11 +156,13 @@ data-2.csv
 data-3.csv
 ```
 
-Each file contains 1,000 records.
+Source location:
 
-**Total source records: 3,000.**
+`s3://uber-lakehouse-raw/data/`
 
-### Source schema
+Each file contains 1,000 records, resulting in 3,000 raw records.
+
+### Source Columns
 
 | Column | Description |
 |---|---|
@@ -147,10 +170,10 @@ Each file contains 1,000 records.
 | driver_number | Driver identifier |
 | start_point | Starting location |
 | end_point | Destination |
-| distance_travelled | Distance travelled in kilometres |
-| speed | Average speed in kilometres per hour |
-| start_time | Ride starting time |
-| end_time | Ride ending time |
+| distance_travelled | Distance in kilometres |
+| speed | Speed in kilometres per hour |
+| start_time | Ride start time |
+| end_time | Ride end time |
 | driver_rating | Driver rating |
 | fare_amount | Ride fare |
 | weather_conditions | Weather conditions |
@@ -158,222 +181,108 @@ Each file contains 1,000 records.
 | payment_method | Payment method |
 | passenger_count | Number of passengers |
 | duration | Ride duration in seconds |
-| route_taken | Route information |
+| route_taken | Route type |
 
-### Dataset observations
+The source data is synthetic and contains several limitations, discussed later.
 
-During data profiling, the following characteristics were identified:
-
-- The third dataset differs from the first two mainly by the year in the `Date` column.
-- The datasets contain repeated underlying records.
-- The `Date` column uses the `dd/MM/yyyy` format.
-- `duration` is measured in seconds.
-- `distance_travelled` is measured in kilometres.
-- `speed` is measured in kilometres per hour.
-- The relationship between `Date`, `start_time`, and `end_time` is not reliable.
-
-Because the dataset is synthetic, its temporal relationships should not be interpreted as realistic ride-event timestamps.
-
----
-
-## Data Lakehouse Design
-
-The pipeline follows a layered architecture.
+## Data Pipeline
 
 ### 1. Bronze Layer
 
-**Table:** `uber_catalog.uber_database.bronze_uber_rides`
+Table:
 
-The Bronze layer stores the original source records.
+`bronze_uber_rides`
 
-Its primary responsibility is data preservation.
+The Bronze layer stores all 3,000 original records.
 
-Characteristics:
+Original source columns are initially preserved as strings to avoid losing information during ingestion.
 
-- Preserves all source records, including invalid records.
-- Keeps the original source columns as strings.
-- Does not deduplicate records.
-- Adds ingestion metadata.
-- Retains information about the source file and ingestion batch.
+Additional metadata columns:
 
-Additional columns:
+- `_source_file`
+- `_ingestion_timestamp`
+- `_batch_id`
+- `_corrupt_record`
 
-| Column | Description |
-|---|---|
-| `_corrupt_record` | Captures malformed CSV records when detected. |
-| `_source_file` | Original source file. |
-| `_ingestion_timestamp` | Timestamp when the record was ingested. |
-| `_batch_id` | Identifier of the ingestion batch. |
+Bronze does not perform deduplication or remove invalid records.
 
-**Initial ingestion results:**
+### 2. Data Profiling
 
-| Metric | Result |
-|---|---:|
-| Source files | 3 |
-| Records ingested | 3,000 |
-| Records in Bronze | 3,000 |
+The profiling process examines:
 
-Bronze is designed to be an immutable historical record of ingestion rather than a cleaned dataset.
+- Total records.
+- Missing values.
+- Numeric distributions.
+- Minimum and maximum values.
+- Duplicate patterns.
+- Potential data quality issues.
 
-### 2. Data Quality Layer
+Profiling outputs are stored in S3.
 
-The data quality process runs between Bronze and Silver.
+### 3. Data Quality
 
-It is responsible for profiling, validation, duplicate detection, and classification of records.
+The Data Quality stage validates the Bronze records before Silver transformation.
 
-Main operations:
+Checks include:
 
-- Parse and validate data types.
-- Identify missing values.
-- Detect invalid numeric values.
-- Validate business rules.
-- Calculate record fingerprints.
-- Identify exact duplicates.
-- Identify potential duplicates.
-- Separate valid and invalid records.
-- Generate data quality metrics.
+- Missing values.
+- Invalid numeric values.
+- Invalid distances and speeds.
+- Invalid fares.
+- Invalid driver ratings.
+- Invalid passenger counts.
+- Invalid durations.
+- Duplicate records.
 
-Two hashes are generated:
+Two SHA-256 fingerprints are generated:
 
-**`record_hash`**
+- `record_hash`: Identifies identical source records.
+- `ride_pattern_hash`: Identifies records with matching attributes when the date is excluded.
 
-A SHA-256 fingerprint generated from all 16 original source columns.
+Exact duplicates are removed from Silver.
 
-It identifies records with identical source values.
+Potential duplicates are retained and flagged because the source data does not provide a reliable business key.
 
-**`ride_pattern_hash`**
+Invalid records are written to Quarantine with rejection reasons.
 
-A SHA-256 fingerprint generated from the original columns, excluding `Date`.
+### 4. Silver Layer
 
-It identifies records with matching ride attributes but potentially different dates.
+Table:
 
-These fingerprints support duplicate analysis. They are not genuine source business identifiers.
+`silver_uber_rides`
 
-### 3. Silver Layer
+Silver contains validated and typed records.
 
-**Table:** `uber_catalog.uber_database.silver_uber_rides`
+The transformation includes:
 
-The Silver layer contains validated and typed records.
+- Date parsing using `dd/MM/yyyy`.
+- Numeric type conversion.
+- Business rule validation.
+- Exact duplicate removal.
+- Potential duplicate identification.
+- Data quality metadata.
 
-Characteristics:
+### 5. Quarantine
 
-- Invalid records are excluded.
-- Numeric columns are converted to appropriate data types.
-- The `Date` column is parsed using `dd/MM/yyyy`.
-- Exact duplicate records are removed.
-- Potential duplicates are retained and flagged.
-- Data quality metadata is preserved.
+Invalid records are stored separately.
 
-Potential duplicate records are not automatically removed because their matching attributes do not prove that they represent the same real-world ride.
+Table:
 
-### Quarantine
+`quarantine_uber_rides`
 
-Invalid records are stored separately for inspection and future remediation.
+Each quarantined record contains its rejection reason.
 
-**Table:** `uber_catalog.uber_database.quarantine_uber_rides`
+This preserves invalid source data for investigation rather than silently discarding it.
 
-Each quarantined record includes rejection information, allowing invalid records to be investigated without losing the original source data.
+### 6. Gold Layer
 
-### 4. Gold Layer
+The Gold layer transforms Silver records into a dimensional model designed for analytical workloads.
 
-The Gold layer provides analytical datasets using a **star schema**.
+It consists of one fact table and seven dimensions.
 
-The selected fact table grain is:
+## Data Quality Results
 
-> One row represents one valid, exact-deduplicated ride record from Silver.
-
-#### Planned dimensional model
-
-```text
-                    gold_dim_date
-                         |
-                         |
-gold_dim_driver ---------|
-                         |
-gold_dim_location -------|
-                         |
-gold_dim_weather --------|
-                         |
-gold_dim_traffic --------|---- gold_fact_uber_rides
-                         |
-gold_dim_payment --------|
-                         |
-gold_dim_route ----------|
-```
-
-#### Fact table
-
-`gold_fact_uber_rides`
-
-Planned measures:
-
-- Distance travelled
-- Speed
-- Duration
-- Fare amount
-- Driver rating
-- Passenger count
-
-Planned foreign keys:
-
-- `date_key`
-- `driver_key`
-- `start_location_key`
-- `end_location_key`
-- `weather_key`
-- `traffic_key`
-- `payment_key`
-- `route_key`
-
-The `record_hash` will be retained as a record identifier and lineage reference.
-
-It is not a guaranteed business key.
-
-#### Dimensions
-
-| Dimension | Table | Description |
-|---|---|---|
-| Date | `gold_dim_date` | Calendar attributes. |
-| Driver | `gold_dim_driver` | Driver information. |
-| Location | `gold_dim_location` | Unique starting and ending locations. |
-| Weather | `gold_dim_weather` | Weather conditions. |
-| Traffic | `gold_dim_traffic` | Traffic conditions. |
-| Payment | `gold_dim_payment` | Payment methods. |
-| Route | `gold_dim_route` | Route information. |
-
-The location dimension is a **role-playing dimension**.
-
-The same dimension is referenced twice by the fact table:
-
-- `start_location_key`
-- `end_location_key`
-
-This avoids maintaining two separate location dimensions.
-
----
-
-## Data Quality Strategy
-
-Data quality validation is performed before records enter Silver.
-
-### Validation rules
-
-| Column | Validation |
-|---|---|
-| Date | Must be parseable using `dd/MM/yyyy`. |
-| driver_number | Must not be null and must be numeric. |
-| start_point | Must not be null. |
-| end_point | Must not be null. |
-| distance_travelled | Must be numeric and greater than zero. |
-| speed | Must be numeric and greater than zero. |
-| driver_rating | Must be between 1 and 5. |
-| fare_amount | Must be numeric and greater than or equal to zero. |
-| passenger_count | Must be greater than zero. |
-| duration | Must be greater than zero. |
-
-### Initial data quality results
-
-The validated data quality process produced the following results:
+The successful Data Quality run produced the following results:
 
 | Metric | Result |
 |---|---:|
@@ -385,15 +294,13 @@ The validated data quality process produced the following results:
 | Potential duplicate groups | 1,000 |
 | Potential duplicate records | 3,000 |
 | Silver records | 1,994 |
-| Quarantined records | 9 |
+| Quarantine records | 9 |
 
-All nine invalid records were rejected because their duration was zero.
+All nine rejected records had an invalid duration of zero seconds.
 
-Exact duplicates were removed from Silver, while potential duplicates were retained.
+The Silver table retains potential duplicates because records with different dates are not necessarily identical business events.
 
-### Data quality metrics
-
-Metrics are persisted in:
+Quality metrics are stored in:
 
 `uber_catalog.uber_database.data_quality_metrics`
 
@@ -401,291 +308,380 @@ JSON metrics are also written to:
 
 `s3://uber-lakehouse-processed/data-quality/metrics/`
 
-Additional profiling outputs:
+## Gold Data Model
 
-```text
-s3://uber-lakehouse-processed/data-quality/
-    |
-    +-- profiling/
-    |
-    +-- duplicate-groups/
-    |
-    +-- metrics/
-```
+The Gold layer follows a star schema.
 
----
+### Fact Table
+
+`gold_fact_uber_rides`
+
+Grain:
+
+One row represents one valid, exact-deduplicated source record.
+
+Measures:
+
+- `distance_travelled`
+- `speed`
+- `duration`
+- `fare_amount`
+- `driver_rating`
+- `passenger_count`
+
+Dimension foreign keys:
+
+- `date_key`
+- `driver_key`
+- `start_location_key`
+- `end_location_key`
+- `weather_key`
+- `traffic_key`
+- `payment_key`
+- `route_key`
+
+Lineage attributes:
+
+- `record_hash`
+- `_source_file`
+- `_batch_id`
+- `_ingestion_timestamp`
+
+### Dimension Tables
+
+| Dimension | Table |
+|---|---|
+| Date | `gold_dim_date` |
+| Driver | `gold_dim_driver` |
+| Location | `gold_dim_location` |
+| Weather | `gold_dim_weather` |
+| Traffic | `gold_dim_traffic` |
+| Payment | `gold_dim_payment` |
+| Route | `gold_dim_route` |
+
+The location dimension is role-playing: it is referenced twice by the fact table to represent starting and ending locations.
+
+## Gold Validation
+
+A separate validation job checks the completed Gold model.
+
+The validation process includes:
+
+1. Table existence.
+2. Schema validation.
+3. Dimension key validation.
+4. Referential integrity.
+5. Fact grain validation.
+6. Fact measure reconciliation against Silver.
+7. Business rule validation.
+8. Data lineage validation.
+
+### Latest Validation Results
+
+| Metric | Result |
+|---|---:|
+| Total checks | 27 |
+| Passed | 27 |
+| Failed | 0 |
+| Errors | 0 |
+| Overall status | PASS |
+
+The validation report is stored in S3:
+
+`s3://uber-lakehouse-processed/validation/gold/`
+
+Each execution receives a unique run ID, preserving historical validation reports for traceability and troubleshooting.
+
+## Analytics
+
+Three analytical perspectives were implemented using both SQL and PySpark DataFrames.
+
+### 1. Driver Performance
+
+Analyzes driver-level performance.
+
+Metrics include:
+
+- Total rides.
+- Total revenue.
+- Average fare.
+- Total distance.
+- Average distance.
+- Average speed.
+- Average duration.
+- Average driver rating.
+- Revenue per kilometre.
+
+Example findings:
+
+- Driver 1 generated the highest revenue.
+- Driver 5 completed the most rides.
+- Driver 8 had the highest average rating.
+
+### 2. Route Analytics
+
+Analyzes performance by route type.
+
+Metrics include:
+
+- Total rides.
+- Total revenue.
+- Average fare.
+- Total distance.
+- Average distance.
+- Average speed.
+- Average duration.
+- Average driver rating.
+- Revenue per kilometre.
+
+Example findings:
+
+- City streets generated the highest total revenue.
+- Highway rides had the highest average speed.
+- Highway rides had the lowest revenue per kilometre.
+
+### 3. Daily Analytics
+
+Analyzes ride activity and revenue by date.
+
+Metrics include:
+
+- Total rides.
+- Total revenue.
+- Average fare.
+- Total distance.
+- Average distance.
+- Average speed.
+- Average duration.
+- Average driver rating.
+
+The SQL and PySpark implementations produced matching results for both available dates.
+
+### Analytical Implementation
+
+Each perspective has two implementations:
+
+- SQL queries.
+- PySpark DataFrame transformations.
+
+The analytics are maintained as scripts and queries rather than additional Gold tables.
 
 ## Project Structure
 
-The project scripts are organized by pipeline stage.
-
 ```text
-uber-lakehouse/
-|
-+-- README.md
-|
-+-- scripts/
-|   |
-|   +-- bronze_ingestion.py
-|   |
-|   +-- data_profiling.py
-|   |
-|   +-- data_quality.py
-|   |
-|   +-- gold_dim_date.py
-|   |
-|   +-- gold_dim_driver.py
-|   |
-|   +-- gold_dim_location.py
-|   |
-|   +-- gold_dim_weather.py
-|   |
-|   +-- gold_dim_traffic.py
-|   |
-|   +-- gold_dim_payment.py
-|   |
-|   +-- gold_dim_route.py
-|   |
-|   +-- gold_fact_uber_rides.py
-|
-+-- data/
-    |
-    +-- data-1.csv
-    +-- data-2.csv
-    +-- data-3.csv
+aws-uber-lakehouse/
+│
+├── data/
+│   ├── data-1.csv
+│   ├── data-2.csv
+│   └── data-3.csv
+│
+├── query/
+│   ├── pyspark/
+│   │   ├── daily_analytics.py
+│   │   ├── driver_analytics.py
+│   │   └── route_analytics.py
+│   │
+│   └── sql/
+│       ├── daily_analytics.sql
+│       ├── driver_analytics.sql
+│       └── route_analytics.sql
+│
+├── scripts/
+│   ├── 1_bronze/
+│   │   └── bronze_ingestion.py
+│   │
+│   ├── 2_silver/
+│   │   ├── data_profiling.py
+│   │   └── data_quality.py
+│   │
+│   ├── 3_gold/
+│   │   ├── dimension/
+│   │   │   ├── gold_dim_date.py
+│   │   │   ├── gold_dim_driver.py
+│   │   │   ├── gold_dim_location.py
+│   │   │   ├── gold_dim_payment.py
+│   │   │   ├── gold_dim_route.py
+│   │   │   ├── gold_dim_traffic.py
+│   │   │   └── gold_dim_weather.py
+│   │   │
+│   │   ├── fact/
+│   │   │   └── gold_fact_uber_rides.py
+│   │   │
+│   │   └── validation/
+│   │       └── gold_validation.py
+│   │
+│   └── tests/
+│       ├── iceberg_smoke_test.py
+│       └── smoke_test.py
+│
+├── LICENSE
+└── README.md
 ```
 
-*Note: The Gold scripts listed after `gold_dim_location.py` represent planned components, not completed implementations.*
+### Directory Responsibilities
 
----
-
-## AWS Infrastructure
-
-### S3 buckets
-
-| Bucket | Responsibility |
+| Directory | Responsibility |
 |---|---|
-| `uber-lakehouse-raw` | Original source datasets. |
-| `uber-lakehouse-code` | Spark application scripts. |
-| `uber-lakehouse-processed` | Iceberg warehouse, quality outputs, and processed data. |
+| `data/` | Source CSV datasets |
+| `query/sql/` | SQL analytical queries |
+| `query/pyspark/` | PySpark DataFrame analytics |
+| `scripts/1_bronze/` | Raw data ingestion |
+| `scripts/2_silver/` | Data profiling and quality processing |
+| `scripts/3_gold/dimension/` | Gold dimension creation |
+| `scripts/3_gold/fact/` | Gold fact table creation |
+| `scripts/3_gold/validation/` | Gold validation |
+| `scripts/tests/` | Infrastructure and Iceberg smoke tests |
+## Execution Order
 
-### Important S3 paths
+Run the pipeline in the following order:
 
-```text
-uber-lakehouse-raw/
-    |
-    +-- data/
-        |
-        +-- data-1.csv
-        +-- data-2.csv
-        +-- data-3.csv
+1. `smoke_test.py`
+2. `iceberg_smoke_test.py`
+3. `bronze_ingestion.py`
+4. `data_profiling.py`
+5. `data_quality.py`
+6. `gold_dim_date.py`
+7. `gold_dim_driver.py`
+8. `gold_dim_location.py`
+9. `gold_dim_weather.py`
+10. `gold_dim_traffic.py`
+11. `gold_dim_payment.py`
+12. `gold_dim_route.py`
+13. `gold_fact_uber_rides.py`
+14. `gold_validation.py`
+15. Driver Performance analytics
+16. Route Analytics
+17. Daily Analytics
 
+Gold validation should pass before executing the analytical queries.
 
-uber-lakehouse-code/
-    |
-    +-- scripts/
+### Iceberg Catalog Configuration
 
-
-uber-lakehouse-processed/
-    |
-    +-- warehouse/
-    |
-    +-- validation/
-    |
-    +-- data-quality/
-        |
-        +-- profiling/
-        +-- duplicate-groups/
-        +-- metrics/
-```
-
-### Glue Data Catalog
-
-Database:
-
-`uber_database`
-
-Catalog:
-
-`uber_catalog`
-
-Iceberg warehouse:
-
-`s3://uber-lakehouse-processed/warehouse/`
-
-### IAM
-
-The EMR Serverless execution role is:
-
-`UberLakehouseEMRExecutionRole`
-
-It requires the appropriate permissions to access the S3 buckets and read and write Glue Data Catalog metadata.
-
----
-
-## Execution Workflow
-
-The pipeline is executed using Spark applications on EMR Serverless.
-
-Current execution order:
-
-1. `bronze_ingestion.py`
-2. `data_profiling.py`
-3. `data_quality.py`
-4. `gold_dim_date.py`
-5. `gold_dim_driver.py`
-6. `gold_dim_location.py`
-
-The remaining Gold dimensions and fact table will be implemented next.
-
-### Spark and Iceberg configuration
-
-The Spark application uses Apache Iceberg with the AWS Glue Catalog.
-
-Main Spark configuration:
+The PySpark scripts register AWS Glue as an Iceberg catalog:
 
 ```python
 .config(
-    "spark.sql.extensions",
-    "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
-)
-.config(
-    "spark.sql.catalog.uber_catalog",
+    "spark.sql.catalog.AWSDataCatalog",
     "org.apache.iceberg.spark.SparkCatalog"
 )
 .config(
-    "spark.sql.catalog.uber_catalog.catalog-impl",
+    "spark.sql.catalog.AWSDataCatalog.catalog-impl",
     "org.apache.iceberg.aws.glue.GlueCatalog"
 )
 .config(
-    "spark.sql.catalog.uber_catalog.warehouse",
-    "s3://uber-lakehouse-processed/warehouse/"
-)
-.config(
-    "spark.sql.catalog.uber_catalog.io-impl",
+    "spark.sql.catalog.AWSDataCatalog.io-impl",
     "org.apache.iceberg.aws.s3.S3FileIO"
 )
+.config(
+    "spark.sql.catalog.AWSDataCatalog.warehouse",
+    "s3://uber-lakehouse-processed/warehouse/"
+)
 ```
 
-Iceberg runtime JAR:
+The Iceberg Spark runtime JAR used by EMR is:
 
-```text
-/usr/share/aws/iceberg/lib/iceberg-spark4-runtime.jar
-```
+`/usr/share/aws/iceberg/lib/iceberg-spark4-runtime.jar`
 
----
+## Key Design Decisions
 
-## Current Implementation Status
+### Preserve Original Records in Bronze
 
-| Component | Status |
-|---|---|
-| AWS infrastructure | Completed |
-| EMR Serverless application | Completed |
-| Spark and Iceberg configuration | Completed |
-| S3 smoke test | Completed |
-| Iceberg smoke test | Completed |
-| Bronze ingestion | Completed |
-| Data profiling | Completed |
-| Data quality validation | Completed |
-| Silver layer | Completed |
-| Quarantine layer | Completed |
-| Data quality metrics | Completed |
-| Gold date dimension | Completed |
-| Gold driver dimension | Completed |
-| Gold location dimension | Completed |
-| Gold weather dimension | Planned |
-| Gold traffic dimension | Planned |
-| Gold payment dimension | Planned |
-| Gold route dimension | Planned |
-| Gold fact table | Planned |
-| Star schema validation | Planned |
-| Analytical queries | Planned |
+Bronze is an immutable representation of the ingested source data for this initial batch.
 
----
+Validation and filtering happen downstream.
 
-## Design Decisions
+### Separate Data Quality from Transformation
 
-### Preserve original Bronze records
+Data Quality is an independent stage that produces metrics and rejection information before Silver is created.
 
-Bronze does not remove invalid records or duplicates.
+### Retain Potential Duplicates
 
-This ensures that the original ingested data remains available for auditing and reprocessing.
+Without a reliable business key, potentially duplicated records are flagged rather than automatically removed.
 
-### Separate data quality from transformation
+### Use a Star Schema
 
-Data quality is an independent processing step between Bronze and Silver.
+The Gold model separates descriptive attributes into dimensions and numerical measures into the fact table.
 
-This makes validation rules and quality metrics easier to maintain and inspect.
+### Preserve Data Lineage
 
-### Distinguish exact and potential duplicates
+Source file, batch ID, ingestion timestamp, and record hash are retained in the fact table.
 
-Exact duplicates are identified using `record_hash`.
+### Validate Before Analytics
 
-Potential duplicates are identified using `ride_pattern_hash`, which excludes the date.
-
-Potential duplicates are retained because matching attributes alone do not establish that two records represent the same ride.
-
-### Avoid inventing business identifiers
-
-The original dataset does not provide a reliable unique ride identifier.
-
-The pipeline therefore uses a record fingerprint for lineage and record identification rather than pretending that an artificial identifier represents a real business key.
-
-### Use a star schema
-
-Gold is designed around a central fact table and reusable dimensions.
-
-The model supports different analytical perspectives, including:
-
-- Driver performance.
-- Route analytics.
-- Daily ride analytics.
-
-### Use Apache Iceberg
-
-Iceberg provides transactional table operations and supports future implementation of incremental processing.
-
-The project has already tested Iceberg `MERGE INTO` functionality.
-
-The use of `MERGE INTO` in production pipeline processing will be developed when reliable source identity and update semantics are available.
-
----
+The independent Gold validation job checks table structure, keys, relationships, measures, and business rules before analytical consumption.
 
 ## Known Limitations
 
-The source dataset has several limitations that affect analytical interpretation.
+### Synthetic Dataset
 
-1. It does not contain a genuine unique ride identifier.
-2. The date and time fields do not have a reliable temporal relationship.
-3. Potential duplicates may represent either repeated rides or artificial copies.
-4. The date dimension currently contains only two dates.
-5. The current surrogate keys are generated from sorted natural values. Incremental processing will require persistent key mappings to prevent existing keys from changing.
-6. The dataset is synthetic and should not be treated as a realistic representation of actual Uber operations.
+The dataset is artificial and does not represent reliable real-world Uber operations.
 
-These limitations are documented rather than hidden through artificial assumptions.
+### No Reliable Ride Identifier
 
----
+The source data does not contain a unique ride identifier.
+
+The record hash is useful for record-level comparison and traceability, but it is not a genuine business key.
+
+### Artificial Date Differences
+
+The third file differs from the other files only in the year of the Date column.
+
+The two resulting dates contain identical analytical metrics:
+
+| Date | Total rides | Total revenue |
+|---|---:|---:|
+| 2025-12-06 | 997 | 48,695.65 |
+| 2026-12-06 | 997 | 48,695.65 |
+
+Therefore, the dataset is unsuitable for meaningful year-over-year business performance analysis.
+
+### Date and Time Inconsistency
+
+The source Date column does not have a reliable relationship with the start and end time fields.
+
+The project does not use those fields to derive event-time behavior.
+
+### Surrogate Key Persistence
+
+Dimension keys are generated during the initial Gold build.
+
+Persistent key management would be required before supporting reliable incremental loads.
+
+### Batch Processing
+
+This implementation focuses on batch processing.
+
+Incremental updates, late-arriving records, and production-grade business-key-based MERGE operations are outside the scope of this dataset.
 
 ## Future Improvements
 
-The following improvements are planned:
+Potential improvements for future projects:
 
-- Complete all Gold dimensions.
-- Implement and validate the Gold fact table.
-- Validate foreign-key relationships and referential integrity.
-- Implement analytical SQL queries for driver, route, and daily performance.
-- Introduce persistent surrogate-key management.
+- Use a realistic dataset with a unique ride identifier.
+- Introduce reliable event timestamps.
 - Implement incremental ingestion and batch tracking.
-- Introduce Iceberg `MERGE INTO` for reliable updates and late-arriving records.
-- Improve the source dataset with realistic timestamps and a genuine ride identifier.
-- Add automated pipeline orchestration.
-- Implement monitoring, logging, and failure handling.
-- Improve data quality reporting and historical metrics tracking.
+- Add persistent surrogate key management.
+- Support late-arriving records.
+- Implement business-key-based Iceberg MERGE operations.
+- Add orchestration and automated pipeline scheduling.
+- Integrate analytical outputs with a BI platform.
+- Expand automated testing and monitoring.
 
----
+## Project Status
 
-## Project Goal
+**Completed: Serverless Batch Lakehouse Pipeline**
 
-The final objective is to deliver a complete, reproducible, and maintainable AWS Serverless Lakehouse pipeline.
+The project successfully demonstrates:
 
-The project emphasizes data preservation, data quality, transactional table management, dimensional modeling, and reliable data processing.
+- Serverless Spark processing with EMR Serverless.
+- Apache Iceberg table management.
+- AWS Glue Data Catalog integration.
+- Medallion Architecture.
+- Data profiling and quality validation.
+- Invalid record quarantine.
+- Dimensional modeling with a star schema.
+- Comprehensive Gold validation.
+- Analytical processing using SQL and PySpark.
+
+The pipeline is designed as a completed batch data engineering project. More advanced incremental and streaming capabilities are reserved for future projects using more realistic datasets.
