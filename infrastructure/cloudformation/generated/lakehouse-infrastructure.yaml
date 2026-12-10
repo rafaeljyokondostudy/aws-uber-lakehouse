@@ -1,0 +1,195 @@
+---
+Metadata:
+  AWSToolsMetrics:
+    IaC_Generator: "arn:aws:cloudformation:us-east-2:667958380722:generatedTemplate/e0e9feb6-56d1-4dfb-8804-e93f218c548f"
+Resources:
+  S3BucketUberlakehousecode:
+    UpdateReplacePolicy: "Retain"
+    Type: "AWS::S3::Bucket"
+    DeletionPolicy: "Retain"
+    Properties:
+      AbacStatus: "Disabled"
+      PublicAccessBlockConfiguration:
+        RestrictPublicBuckets: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        BlockPublicAcls: true
+      BucketName: "uber-lakehouse-code"
+      OwnershipControls:
+        Rules:
+        - ObjectOwnership: "BucketOwnerEnforced"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - BucketKeyEnabled: true
+          BlockedEncryptionTypes:
+            EncryptionType:
+            - "SSE-C"
+          ServerSideEncryptionByDefault:
+            SSEAlgorithm: "AES256"
+      DefaultStorageClass: "STANDARD"
+      VersioningConfiguration:
+        Status: "Enabled"
+  GlueDatabaseUberdatabase:
+    UpdateReplacePolicy: "Retain"
+    Type: "AWS::Glue::Database"
+    DeletionPolicy: "Retain"
+    Properties:
+      DatabaseName: "uber_database"
+      CatalogId: "667958380722"
+      DatabaseInput:
+        CreateTableDefaultPermissions:
+        - Permissions:
+          - "ALL"
+          Principal:
+            DataLakePrincipalIdentifier: "IAM_ALLOWED_PRINCIPALS"
+        Parameters: {}
+        Name: "uber_database"
+  IAMRoleUberLakehouseEMRExecutionRole:
+    UpdateReplacePolicy: "Retain"
+    Type: "AWS::IAM::Role"
+    DeletionPolicy: "Retain"
+    Properties:
+      Path: "/"
+      MaxSessionDuration: 3600
+      RoleName: "UberLakehouseEMRExecutionRole"
+      Description: ""
+      Policies:
+      - PolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+          - Resource:
+            - "arn:aws:s3:::uber-lakehouse-raw/*"
+            Action:
+            - "s3:GetObject"
+            Effect: "Allow"
+            Sid: "ReadRawData"
+          - Resource:
+            - "arn:aws:s3:::uber-lakehouse-code/*"
+            Action:
+            - "s3:GetObject"
+            Effect: "Allow"
+            Sid: "ReadCode"
+          - Resource:
+            - "arn:aws:s3:::uber-lakehouse-processed/*"
+            Action:
+            - "s3:GetObject"
+            - "s3:PutObject"
+            - "s3:DeleteObject"
+            - "s3:AbortMultipartUpload"
+            - "s3:ListMultipartUploadParts"
+            Effect: "Allow"
+            Sid: "AccessProcessedData"
+          - Resource:
+            - "arn:aws:s3:::uber-lakehouse-raw"
+            - "arn:aws:s3:::uber-lakehouse-code"
+            - "arn:aws:s3:::uber-lakehouse-processed"
+            Action:
+            - "s3:ListBucket"
+            - "s3:GetBucketLocation"
+            Effect: "Allow"
+            Sid: "ListRequiredBuckets"
+          - Resource:
+            - "*"
+            Action:
+            - "glue:GetDatabase"
+            - "glue:GetDatabases"
+            - "glue:GetTable"
+            - "glue:GetTables"
+            - "glue:CreateTable"
+            - "glue:UpdateTable"
+            - "glue:DeleteTable"
+            - "glue:GetPartitions"
+            - "glue:GetPartition"
+            - "glue:CreatePartition"
+            - "glue:BatchCreatePartition"
+            Effect: "Allow"
+            Sid: "GlueCatalogAccess"
+        PolicyName: "UberLakehouseEMRExecutionRolePolicy"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+        - Condition:
+            StringEquals:
+              aws:SourceAccount: "667958380722"
+          Action: "sts:AssumeRole"
+          Effect: "Allow"
+          Principal:
+            Service: "emr-serverless.amazonaws.com"
+          Sid: "EMRServerlessTrustPolicy"
+  S3BucketUberlakehouseprocessed:
+    UpdateReplacePolicy: "Retain"
+    Type: "AWS::S3::Bucket"
+    DeletionPolicy: "Retain"
+    Properties:
+      AbacStatus: "Disabled"
+      DefaultStorageClass: "STANDARD"
+      PublicAccessBlockConfiguration:
+        RestrictPublicBuckets: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        BlockPublicAcls: true
+      BucketName: "uber-lakehouse-processed"
+      OwnershipControls:
+        Rules:
+        - ObjectOwnership: "BucketOwnerEnforced"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - BucketKeyEnabled: true
+          BlockedEncryptionTypes:
+            EncryptionType:
+            - "SSE-C"
+          ServerSideEncryptionByDefault:
+            SSEAlgorithm: "AES256"
+  EMRServerlessApplication:
+    UpdateReplacePolicy: "Retain"
+    Type: "AWS::EMRServerless::Application"
+    DeletionPolicy: "Retain"
+    Properties:
+      AutoStartConfiguration:
+        Enabled: true
+      Type: "Spark"
+      Architecture: "X86_64"
+      WorkerTypeSpecifications: {}
+      InitialCapacity: []
+      MonitoringConfiguration:
+        ManagedPersistenceMonitoringConfiguration:
+          Enabled: true
+      MaximumCapacity:
+        Cpu: "6 vCPU"
+        Disk: "40 GB"
+        Memory: "32 GB"
+      AutoStopConfiguration:
+        Enabled: true
+        IdleTimeoutMinutes: 15
+      ReleaseLabel: "emr-spark-8.0.0"
+      RuntimeConfiguration:
+      - Properties:
+          spark.hadoop.hive.metastore.client.factory.class: "com.amazonaws.glue.catalog.metastore.AWSGlueDataCatalogHiveClientFactory"
+        Configurations: []
+        Classification: "spark-defaults"
+      Tags: []
+      Name: "uber-lakehouse-app"
+  S3BucketUberlakehouseraw:
+    UpdateReplacePolicy: "Retain"
+    Type: "AWS::S3::Bucket"
+    DeletionPolicy: "Retain"
+    Properties:
+      AbacStatus: "Disabled"
+      DefaultStorageClass: "STANDARD"
+      PublicAccessBlockConfiguration:
+        RestrictPublicBuckets: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        BlockPublicAcls: true
+      BucketName: "uber-lakehouse-raw"
+      OwnershipControls:
+        Rules:
+        - ObjectOwnership: "BucketOwnerEnforced"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - BucketKeyEnabled: true
+          BlockedEncryptionTypes:
+            EncryptionType:
+            - "SSE-C"
+          ServerSideEncryptionByDefault:
+            SSEAlgorithm: "AES256"
