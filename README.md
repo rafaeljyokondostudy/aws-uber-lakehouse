@@ -668,20 +668,6 @@ Potential improvements for future projects:
 - Integrate analytical outputs with a BI platform.
 - Expand automated testing and monitoring.
 
-## Project Status
 
-**Completed: Serverless Batch Lakehouse Pipeline**
-
-The project successfully demonstrates:
-
-- Serverless Spark processing with EMR Serverless.
-- Apache Iceberg table management.
-- AWS Glue Data Catalog integration.
-- Medallion Architecture.
-- Data profiling and quality validation.
-- Invalid record quarantine.
-- Dimensional modeling with a star schema.
-- Comprehensive Gold validation.
-- Analytical processing using SQL and PySpark.
 
 The pipeline is designed as a completed batch data engineering project. More advanced incremental and streaming capabilities are reserved for future projects using more realistic datasets.
